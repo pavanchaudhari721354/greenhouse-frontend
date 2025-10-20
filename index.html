@@ -1,0 +1,471 @@
+<!--
+Greenhouse Farming Dashboard - Static Frontend (HTML + CSS + JS)
+Filename: index.html
+
+How to use:
+1. Save this file as `index.html` inside a project folder.
+2. Open it directly in your browser (double-click) OR run a simple local server:
+   - Python 3: `python -m http.server 8000` then open http://localhost:8000
+3. This is a static prototype using simulated sensor data. To connect to your backend later,
+   replace the `simulateSensorUpdate()` logic with calls to your API endpoints (examples below).
+
+Expected backend API examples (replace in JS `fetchLatest()`/`fetchHistory()`):
+GET  /api/sensors/latest
+  Response: { "zone_id": 1, "timestamp": "2025-10-06T10:00:00Z", "temperature": 25.3, "humidity": 61.2, "soil_moisture": 42, "light": 570 }
+GET  /api/sensors/history?zone=1&limit=100
+  Response: [ {"timestamp":"...","temperature":...,"humidity":...,"soil_moisture":...,"light":...}, ... ]
+POST /api/recommend
+  Body: { "temperature":25.3, "humidity":61, "soil_moisture":42, "light":570, "soil_type":"loam", "region":"Pune" }
+  Response: { "recommendations": [ {"crop":"Tomato","score":0.87,"reason":"Temp & moisture in ideal range"} ] }
+
+
+Notes:
+- This file uses Bootstrap 5 (CDN) for layout and Chart.js (CDN) for charts.
+- No build tools needed. Keep the frontend simple until your backend is ready.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Greenhouse Dashboard - Prototype</title>
+  <!-- Bootstrap CSS -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.3.0/dist/chart.umd.min.js"></script>
+  <style>
+    :root{--card-pad:1rem}
+    body{background:#f6f9fc}
+    .card-value{font-size:1.5rem;font-weight:700}
+    .small-label{font-size:0.85rem;color:#6c757d}
+    .nav-btn{cursor:pointer}
+    .alert-dot{width:12px;height:12px;border-radius:50%;display:inline-block;margin-right:6px}
+    .green-dot{background:#28a745}
+    .red-dot{background:#dc3545}
+    footer{padding:12px 0;color:#6c757d}
+  </style>
+</head>
+<body>
+  <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+    <div class="container-fluid">
+      <a class="navbar-brand" href="#">Greenhouse Project</a>
+      <div class="collapse navbar-collapse">
+        <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+          <li class="nav-item"><a class="nav-link nav-btn active" onclick="showSection('dashboard')">Dashboard</a></li>
+          <li class="nav-item"><a class="nav-link nav-btn" onclick="showSection('recommend')">Crop Recommendation</a></li>
+          <li class="nav-item"><a class="nav-link nav-btn" onclick="showSection('history')">History</a></li>
+        </ul>
+        <div class="d-flex text-white small-label">MVP Prototype</div>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container my-4">
+
+    <!-- DASHBOARD -->
+    <section id="dashboard">
+      <div class="row mb-3">
+        <div class="col-12 col-md-3 mb-3">
+          <div class="card p-3 h-100">
+            <div class="small-label">Temperature</div>
+            <div class="card-value" id="tempVal">-- °C</div>
+            <div class="small-label mt-2" id="tempStatus">Status: <span class="badge bg-secondary">--</span></div>
+          </div>
+        </div>
+        <div class="col-12 col-md-3 mb-3">
+          <div class="card p-3 h-100">
+            <div class="small-label">Humidity</div>
+            <div class="card-value" id="humVal">-- %</div>
+            <div class="small-label mt-2" id="humStatus">Status: <span class="badge bg-secondary">--</span></div>
+          </div>
+        </div>
+        <div class="col-12 col-md-3 mb-3">
+          <div class="card p-3 h-100">
+            <div class="small-label">Soil Moisture</div>
+            <div class="card-value" id="soilVal">-- %</div>
+            <div class="small-label mt-2" id="soilStatus">Status: <span class="badge bg-secondary">--</span></div>
+          </div>
+        </div>
+        <div class="col-12 col-md-3 mb-3">
+          <div class="card p-3 h-100">
+            <div class="small-label">Light</div>
+            <div class="card-value" id="lightVal">-- lux</div>
+            <div class="small-label mt-2" id="lightStatus">Status: <span class="badge bg-secondary">--</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card p-3 mb-3">
+        <h6>Sensor trends (simulated)</h6>
+        <canvas id="sensorChart" height="120"></canvas>
+      </div>
+
+      <div class="card p-3">
+        <h6>Alerts</h6>
+        <div id="alertsBox">No alerts — all good.</div>
+      </div>
+    </section>
+
+    <!-- RECOMMENDATION -->
+    <section id="recommend" style="display:none">
+      <div class="card p-3 mb-3">
+        <h5>Crop Recommendation (simple rule-based)</h5>
+        <form id="recForm" onsubmit="event.preventDefault(); onRecommend();">
+          <div class="row g-2">
+            <div class="col-md-3">
+              <label class="form-label">Temperature (°C)</label>
+              <input type="number" step="0.1" id="inpTemp" class="form-control" value="25">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Humidity (%)</label>
+              <input type="number" step="0.1" id="inpHum" class="form-control" value="60">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Soil Moisture (%)</label>
+              <input type="number" step="0.1" id="inpSoil" class="form-control" value="45">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Light (lux)</label>
+              <input type="number" step="1" id="inpLight" class="form-control" value="600">
+            </div>
+          </div>
+
+          <div class="row g-2 mt-3">
+            <div class="col-md-3">
+              <label class="form-label">Soil Type</label>
+              <select id="inpSoilType" class="form-select">
+                <option value="loam">Loam</option>
+                <option value="sandy">Sandy</option>
+                <option value="clay">Clay</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Region</label>
+              <input id="inpRegion" class="form-control" value="Pune">
+            </div>
+            <div class="col-md-6 d-flex align-items-end justify-content-end">
+              <button class="btn btn-primary" type="submit">Recommend Crop</button>
+            </div>
+          </div>
+        </form>
+
+        <div class="mt-3" id="recResult"></div>
+      </div>
+
+      <div class="card p-3">
+        <h6>Notes</h6>
+        <p class="mb-0 small">This recommendation panel uses a simple rule-based method for demonstration. When you have a backend ML model, replace the <code>onRecommend()</code> function to POST to your model endpoint and show the results here.</p>
+      </div>
+    </section>
+
+    <!-- HISTORY -->
+    <section id="history" style="display:none">
+      <div class="card p-3 mb-3">
+        <h5>Sensor History (sample)</h5>
+        <div class="table-responsive">
+          <table class="table table-sm" id="historyTable">
+            <thead>
+              <tr><th>Timestamp</th><th>Temp (°C)</th><th>Humidity (%)</th><th>Soil (%)</th><th>Light (lux)</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="mt-2">
+          <button class="btn btn-outline-secondary btn-sm" onclick="downloadCSV()">Download CSV</button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="text-center">
+    <small>Prototype UI • Replace simulation with your API when ready.</small>
+  </footer>
+
+  <script>
+    // ---------- Simulated sensor data (replace with real API calls) ----------
+    const MAX_POINTS = 24; // number of points displayed on chart
+    let labels = [];
+    let tempSeries = [];
+    let humSeries = [];
+    let soilSeries = [];
+    let lightSeries = [];
+    let history = []; // keep history rows
+    // ✅ Base URL of your backend Flask server
+    const BASE_URL = 'https://greenhouse-backend-x0vw.onrender.com';
+
+    
+
+    // init with some realistic baseline values
+    let cur = { temperature: 25.0, humidity: 60.0, soil_moisture: 45.0, light: 600 };
+
+    function initData() {
+      const now = new Date();
+      for (let i = MAX_POINTS - 1; i >= 0; i--) {
+        const t = new Date(now - i * 5 * 60 * 1000); // 5-min intervals
+        const ts = t.toISOString();
+        labels.push(ts);
+        // generate small noise
+        tempSeries.push((cur.temperature + (Math.random()-0.5)*1.5).toFixed(1));
+        humSeries.push((cur.humidity + (Math.random()-0.5)*3).toFixed(1));
+        soilSeries.push((cur.soil_moisture + (Math.random()-0.5)*2).toFixed(1));
+        lightSeries.push((cur.light + (Math.random()-0.5)*60).toFixed(0));
+      }
+    }
+
+    initData();
+
+    // ---------- Chart ----------
+    const ctx = document.getElementById('sensorChart').getContext('2d');
+    const sensorChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: labels,
+        datasets: [
+          { label: 'Temperature (°C)', data: tempSeries, tension:0.3, yAxisID: 'y'},
+          { label: 'Humidity (%)', data: humSeries, tension:0.3, yAxisID: 'y2'},
+          { label: 'Soil Moisture (%)', data: soilSeries, tension:0.3, yAxisID: 'y2'},
+          { label: 'Light (lux)', data: lightSeries, tension:0.3, yAxisID: 'y3'}
+        ]
+      },
+      options: {
+        maintainAspectRatio: false,
+        scales: {
+          y: { type: 'linear', position: 'left', title: {display:true, text:'°C'} },
+          y2: { type: 'linear', position: 'right', grid: { drawOnChartArea: false }, title:{display:true,text:'%'} },
+          y3: { type: 'linear', position: 'right', display:false }
+        },
+        plugins: { legend: { position: 'top' } }
+      }
+    });
+
+    // ---------- UI update functions ----------
+    function updateCards() {
+      document.getElementById('tempVal').innerText = cur.temperature.toFixed(1) + ' °C';
+      document.getElementById('humVal').innerText = cur.humidity.toFixed(1) + ' %';
+      document.getElementById('soilVal').innerText = cur.soil_moisture.toFixed(1) + ' %';
+      document.getElementById('lightVal').innerText = cur.light.toFixed(0) + ' lux';
+
+      // Status badges
+      document.getElementById('tempStatus').querySelector('.badge').innerText = tempBadge(cur.temperature);
+      document.getElementById('humStatus').querySelector('.badge').innerText = humBadge(cur.humidity);
+      document.getElementById('soilStatus').querySelector('.badge').innerText = soilBadge(cur.soil_moisture);
+      document.getElementById('lightStatus').querySelector('.badge').innerText = lightBadge(cur.light);
+
+      // Alerts
+      const alerts = [];
+      if (cur.temperature < 10 || cur.temperature > 38) alerts.push('Temperature outside safe range');
+      if (cur.humidity < 30) alerts.push('Humidity low — consider misting');
+      if (cur.soil_moisture < 20) alerts.push('Soil moisture low — irrigation recommended');
+      if (alerts.length) {
+        document.getElementById('alertsBox').innerHTML = alerts.map(a => '<div class="text-danger">⚠️ '+a+'</div>').join('');
+      } else {
+        document.getElementById('alertsBox').innerText = 'No alerts — all good.';
+      }
+    }
+
+    function tempBadge(t){ if(t<18) return 'Cold'; if(t<=30) return 'Normal'; return 'Hot'; }
+    function humBadge(h){ if(h<35) return 'Low'; if(h<=75) return 'OK'; return 'High'; }
+    function soilBadge(s){ if(s<30) return 'Dry'; if(s<=70) return 'OK'; return 'Wet'; }
+    function lightBadge(l){ if(l<200) return 'Low'; if(l<=2000) return 'OK'; return 'Very High'; }
+
+    // ---------- Simulation update (replace with fetch to your API in production) ----------
+    function simulateSensorUpdate(){
+      // small random walk
+      cur.temperature += (Math.random()-0.5)*0.6;
+      cur.humidity += (Math.random()-0.5)*1.8;
+      cur.soil_moisture += (Math.random()-0.5)*1.0;
+      cur.light += (Math.random()-0.5)*40;
+
+      // clamp values to reasonable ranges
+      cur.temperature = Math.min(45, Math.max(5, cur.temperature));
+      cur.humidity = Math.min(100, Math.max(5, cur.humidity));
+      cur.soil_moisture = Math.min(100, Math.max(0, cur.soil_moisture));
+      cur.light = Math.min(50000, Math.max(0, cur.light));
+
+      // push to chart data
+      const now = new Date().toISOString();
+      sensorChart.data.labels.push(now);
+      sensorChart.data.labels.shift();
+
+      sensorChart.data.datasets[0].data.push(cur.temperature.toFixed(1)); sensorChart.data.datasets[0].data.shift();
+      sensorChart.data.datasets[1].data.push(cur.humidity.toFixed(1)); sensorChart.data.datasets[1].data.shift();
+      sensorChart.data.datasets[2].data.push(cur.soil_moisture.toFixed(1)); sensorChart.data.datasets[2].data.shift();
+      sensorChart.data.datasets[3].data.push(Math.round(cur.light)); sensorChart.data.datasets[3].data.shift();
+      sensorChart.update('none');
+
+      // update current cards
+      updateCards();
+
+      // append to history (keep last 200)
+      history.push({ timestamp: now, temperature: cur.temperature.toFixed(1), humidity: cur.humidity.toFixed(1), soil: cur.soil_moisture.toFixed(1), light: Math.round(cur.light) });
+      if(history.length>200) history.shift();
+      renderHistoryTable();
+    }
+
+    // ✅ Initialize with backend data instead of simulation
+    updateCards(); // render placeholders first
+
+    // Load past readings on startup
+    fetchHistory().then(() => {
+    // Fetch one latest value right after history loads
+    fetchLatest();
+    });
+
+// Refresh data every 5 seconds
+setInterval(fetchLatest, 5000);
+
+
+    // ---------- Recommendation logic (simple rules) ----------
+    // ✅ Use backend recommendation API
+async function onRecommend(){
+  const t = parseFloat(document.getElementById('inpTemp').value);
+  const h = parseFloat(document.getElementById('inpHum').value);
+  const s = parseFloat(document.getElementById('inpSoil').value);
+  const l = parseFloat(document.getElementById('inpLight').value);
+  const soilType = document.getElementById('inpSoilType').value;
+  const region = document.getElementById('inpRegion').value;
+
+  try {
+    const res = await fetch(`${BASE_URL}/api/recommend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ temperature: t, humidity: h, soil_moisture: s, light: l, soil_type: soilType, region })
+    });
+    if (!res.ok) throw new Error('Recommendation error ' + res.status);
+    const data = await res.json();
+
+    const recs = data.recommendations || [];
+    if (recs.length === 0){
+      document.getElementById('recResult').innerHTML =
+        '<div class=\"alert alert-warning\">No recommendations returned.</div>';
+      return;
+    }
+
+    document.getElementById('recResult').innerHTML =
+      '<div class=\"list-group\">' +
+      recs.slice(0,3).map(r => `
+        <div class=\"list-group-item\">
+          <div class=\"d-flex w-100 justify-content-between\">
+            <h6 class=\"mb-1\">${r.crop}</h6>
+            <small>Score: ${(r.score*100).toFixed(0)}%</small>
+          </div>
+          <p class=\"mb-1 small text-muted\">${r.reason}</p>
+        </div>`).join('') +
+      '</div>';
+  } catch (err) {
+    console.error('Recommendation fetch failed:', err);
+    document.getElementById('recResult').innerHTML =
+      '<div class=\"alert alert-danger\">Error contacting backend. Check console.</div>';
+  }
+}
+
+
+    // ---------- History UI ----------
+    function renderHistoryTable(){
+      const tbody = document.querySelector('#historyTable tbody');
+      tbody.innerHTML = '';
+      // show last 20 rows
+      const toShow = history.slice(-20).reverse();
+      for(const r of toShow){
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${r.timestamp}</td><td>${r.temperature}</td><td>${r.humidity}</td><td>${r.soil}</td><td>${r.light}</td>`;
+        tbody.appendChild(tr);
+      }
+    }
+
+    function downloadCSV(){
+      if(history.length===0){ alert('No data'); return; }
+      const rows = [['timestamp','temperature','humidity','soil_moisture','light']];
+      for(const r of history){ rows.push([r.timestamp, r.temperature, r.humidity, r.soil, r.light]); }
+      const csv = rows.map(r=>r.join(',')).join('\n');
+      const blob = new Blob([csv], {type:'text/csv'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'sensor_history.csv'; a.click(); URL.revokeObjectURL(url);
+    }
+
+    // ---------- Navigation ----------
+    function showSection(id){ document.querySelectorAll('main section').forEach(s=>s.style.display='none'); document.getElementById(id).style.display='block';
+      document.querySelectorAll('.nav-link').forEach(n=>n.classList.remove('active'));
+      document.querySelectorAll('.nav-link').forEach(n=>{ if(n.innerText.trim().toLowerCase()===(id==='recommend'?'crop recommendation':id)) n.classList.add('active'); });
+    }
+
+    // ---------- Replace simulation with real API: example functions ----------
+    // ✅ Fetch the most recent sensor data from Flask backend
+ async function fetchLatest() {
+  try {
+    const res = await fetch(`${BASE_URL}/api/sensors/latest`);
+    if (!res.ok) throw new Error('Network error ' + res.status);
+    const data = await res.json();
+
+    cur.temperature = parseFloat(data.temperature);
+    cur.humidity = parseFloat(data.humidity);
+    cur.soil_moisture = parseFloat(data.soil_moisture);
+    cur.light = parseFloat(data.light);
+    const now = data.timestamp || new Date().toISOString();
+
+    sensorChart.data.labels.push(now);
+    sensorChart.data.labels.shift();
+    sensorChart.data.datasets[0].data.push(cur.temperature.toFixed(1)); sensorChart.data.datasets[0].data.shift();
+    sensorChart.data.datasets[1].data.push(cur.humidity.toFixed(1)); sensorChart.data.datasets[1].data.shift();
+    sensorChart.data.datasets[2].data.push(cur.soil_moisture.toFixed(1)); sensorChart.data.datasets[2].data.shift();
+    sensorChart.data.datasets[3].data.push(Math.round(cur.light)); sensorChart.data.datasets[3].data.shift();
+    sensorChart.update('none');
+
+    updateCards();
+
+    history.push({
+      timestamp: now,
+      temperature: cur.temperature.toFixed(1),
+      humidity: cur.humidity.toFixed(1),
+      soil: cur.soil_moisture.toFixed(1),
+      light: Math.round(cur.light)
+    });
+    if (history.length > 200) history.shift();
+    renderHistoryTable();
+
+  } catch (err) {
+    console.error('fetchLatest error:', err);
+  }
+}
+
+
+
+    // ✅ Fetch historical readings from Flask backend
+async function fetchHistory(){
+  try {
+    const res = await fetch(`${BASE_URL}/api/sensors/history`);
+    if (!res.ok) throw new Error('History fetch failed ' + res.status);
+    const arr = await res.json();
+
+    history = arr.map(r => ({
+      timestamp: r.timestamp,
+      temperature: parseFloat(r.temperature || 0).toFixed(1),
+      humidity: parseFloat(r.humidity || 0).toFixed(1),
+      soil: parseFloat(r.soil_moisture || 0).toFixed(1),
+      light: Math.round(r.light || 0)
+    }));
+
+    const toUse = history.slice(-MAX_POINTS);
+    sensorChart.data.labels = toUse.map(x => x.timestamp);
+    sensorChart.data.datasets[0].data = toUse.map(x => x.temperature);
+    sensorChart.data.datasets[1].data = toUse.map(x => x.humidity);
+    sensorChart.data.datasets[2].data = toUse.map(x => x.soil);
+    sensorChart.data.datasets[3].data = toUse.map(x => x.light);
+    sensorChart.update();
+
+    renderHistoryTable();
+  } catch (err) {
+    console.error('fetchHistory error:', err);
+  }
+}
+// Load one latest reading only (skip history for now)
+fetchLatest();
+
+
+    // initial render of history table
+    renderHistoryTable();
+  </script>
+</body>
+</html>
